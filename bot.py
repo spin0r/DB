@@ -413,9 +413,39 @@ def poll():
             log.error(f"Polling error: {e}")
             time.sleep(3)
 
+# ── keep-alive web server ─────────────────────────────────────────────────────
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+
+class UpHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/up":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK")
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, format, *args):
+        pass  # silence HTTP access logs
+
+
+def start_web_server():
+    port = int(os.environ.get("PORT", 8080))
+    server = HTTPServer(("0.0.0.0", port), UpHandler)
+    log.info(f"Web server running on port {port} — ping /up to keep alive")
+    server.serve_forever()
+
+
 # ── entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
+    # Start keep-alive web server in background thread
+    t = threading.Thread(target=start_web_server, daemon=True)
+    t.start()
+
     # Startup: verify bot can access both channels
     log.info("Checking channel access...")
     for label, cid in [("CHANNEL", CHANNEL_ID), ("STORAGE", STORAGE_ID)]:
