@@ -173,8 +173,8 @@ def escape(text: str) -> str:
 def build_msg(db_url: str, api_key: str, status: str = None, checked_at: str = None) -> str:
     key_line = f"`{escape(api_key)}`" if api_key else "_none_"
     msg = (
-        f"DB:\n`{escape(db_url)}`\n\n"
-        f"API KEY:\n{key_line}"
+        f"🗄 DB:\n`{escape(db_url)}`\n\n"
+        f"🔑 API KEY:\n{key_line}"
     )
     if status and checked_at:
         msg += f"\n\nStatus: {status}\nChecked on: {escape(checked_at)}"
