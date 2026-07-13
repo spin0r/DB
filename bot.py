@@ -305,6 +305,59 @@ def check_by_message_id(raw_id: str, chat_id: int):
     proj = proj.group(1) if proj else found_url
     tg_reply(chat_id, f"✅ Rechecked `{escape(proj)}`\\. Message updated\\.")
 
+
+def delete_entry(raw_id: str, chat_id: int):
+    """
+    Delete a DB entry by message_id, t.me link, or project name.
+    Removes from storage and deletes the channel message.
+    """
+    store_id, db = load_db()
+    if not db:
+        tg_reply(chat_id, "⚠️ No DBs saved yet\\.")
+        return
+
+    found_url = None
+
+    # Try matching by message_id (number or t.me link)
+    num_match = re.search(r"(\d+)$", raw_id.strip().rstrip("/"))
+    if num_match:
+        target_id = int(num_match.group(1))
+        for db_url, entry in db.items():
+            if entry.get("message_id") == target_id:
+                found_url = db_url
+                break
+
+    # Try matching by project name (partial)
+    if not found_url:
+        for db_url in db:
+            proj = re.search(r"https://([^.]+)\.firebaseio\.com", db_url)
+            proj = proj.group(1) if proj else ""
+            if raw_id.lower() in proj.lower():
+                found_url = db_url
+                break
+
+    if not found_url:
+        tg_reply(chat_id, "❌ No DB found matching that ID or name\\.")
+        return
+
+    entry = db[found_url]
+    msg_id = entry.get("message_id")
+
+    # Delete the channel message
+    if msg_id:
+        requests.post(f"{TG}/deleteMessage", json={
+            "chat_id": CHANNEL_ID,
+            "message_id": msg_id,
+        })
+
+    # Remove from db and save
+    del db[found_url]
+    save_db(store_id, db)
+
+    proj = re.search(r"https://([^.]+)\.firebaseio\.com", found_url)
+    proj = proj.group(1) if proj else found_url
+    tg_reply(chat_id, f"🗑 Deleted `{escape(proj)}`\\.")
+
 # ── update handler ────────────────────────────────────────────────────────────
 
 def handle_update(update: dict):
@@ -334,13 +387,24 @@ def handle_update(update: dict):
         check_by_message_id(m.group(1), chat_id)
         return
 
+    # /delete <message_id, t.me link, or project name>
+    m = re.match(r"^/delete\s+(.+)$", text, re.IGNORECASE)
+    if m:
+        delete_entry(m.group(1).strip(), chat_id)
+        return
+
     # /list — show all saved DBs
     if re.match(r"^/list$", text, re.IGNORECASE):
         _, db = load_db()
         if not db:
             tg_reply(chat_id, "No DBs saved yet\\.")
             return
-        lines = [f"`{escape(u)}`" for u in db]
+        lines = []
+        for db_url, entry in db.items():
+            proj = re.search(r"https://([^.]+)\.firebaseio\.com", db_url)
+            proj = proj.group(1) if proj else db_url
+            mid = entry.get("message_id", "?")
+            lines.append(f"`{escape(proj)}` — msg `{mid}`")
         tg_reply(chat_id, f"*Saved DBs \\({len(db)}\\):*\n\n" + "\n".join(lines))
         return
 
@@ -348,21 +412,41 @@ def handle_update(update: dict):
     if re.match(r"^/(?:help|start)$", text, re.IGNORECASE):
         help_text = (
             "*Panel Checker Bot*\n\n"
-            "Just paste a panel URL to add it:\n"
-            "`https://xipher\\-panel\\.netlify\\.app/?s=\\.\\.\\.`\n\n"
+            "Paste a panel URL to add it\n\n"
             "*Commands:*\n"
             "/check all — recheck all DBs\n"
-            "/check `<msg_id>` — recheck one by message ID\n"
+            "/check `<msg_id>` — recheck one\n"
+            "/delete `<msg_id or name>` — remove a DB\n"
             "/list — show all saved DBs\n"
             "/help — this message"
         )
         tg_reply(chat_id, help_text)
         return
 
-    # Plain URL — try to add it
-    if text.startswith("http"):
-        result = add_url(text, chat_id)
-        tg_reply(chat_id, result)
+    # One or multiple URLs — extract all http links from the message
+    urls = re.findall(r'https?://\S+', text)
+    if urls:
+        if len(urls) == 1:
+            result = add_url(urls[0], chat_id)
+            tg_reply(chat_id, result)
+        else:
+            tg_reply(chat_id, f"📋 Found *{escape(str(len(urls)))}* URLs\\. Processing\\.\\.\\.")
+            added, skipped, failed = 0, 0, 0
+            for url in urls:
+                result = add_url(url, chat_id)
+                if result.startswith("✅"):
+                    added += 1
+                elif result.startswith("⚠️"):
+                    skipped += 1
+                else:
+                    failed += 1
+                time.sleep(0.5)  # avoid rate limit
+            tg_reply(chat_id,
+                f"Done\\!\n"
+                f"✅ Added: *{added}*\n"
+                f"⚠️ Skipped \\(duplicate\\): *{skipped}*\n"
+                f"❌ Failed: *{failed}*"
+            )
         return
 
 # ── polling loop ──────────────────────────────────────────────────────────────
